@@ -7,7 +7,7 @@ import { DocFrame } from "@/components/client/doc-frame";
 import { proposalAcceptManualAction, proposalInvoicesAction, proposalPlanAction, sendProposalAction } from "@/app/actions/admin";
 import { cols } from "@/lib/db";
 import { proposalDocData } from "@/lib/services/proposals";
-import { renderProposalHtml } from "@/lib/documents/proposal-html";
+import { acceptanceMethodLabel, renderProposalHtml } from "@/lib/documents/proposal-html";
 import { formatDate, formatDateTime, today } from "@/lib/dates";
 import { formatMoney, formatRate, splitByMilestones } from "@/lib/money";
 
@@ -61,8 +61,12 @@ export default async function ProposalPage({ params, searchParams }: { params: P
               ["Version", String(p.version)],
               ["Sent", p.sentAt ? formatDateTime(p.sentAt) : "Not yet"],
               ["Viewed", p.viewedAt ? formatDateTime(p.viewedAt) : ""],
-              ["Accepted by", p.acceptance ? `${p.acceptance.name}, ${p.acceptance.designation} (${p.acceptance.method === "online" ? "online" : "signed copy"}) on ${formatDateTime(p.acceptance.at)}${p.acceptance.ip ? ` from ${p.acceptance.ip}` : ""}` : ""],
+              ["Accepted by", p.acceptance ? `${p.acceptance.name}, ${p.acceptance.designation} (${acceptanceMethodLabel(p.acceptance.method).toLowerCase()}) on ${formatDateTime(p.acceptance.at)}${p.acceptance.ip ? ` from ${p.acceptance.ip}` : ""}` : ""],
               ["Declined", p.decline ? `${formatDateTime(p.decline.at)}${p.decline.reason ? `: ${p.decline.reason}` : ""}` : ""],
+              ["Signature", p.acceptance?.signatureFileId ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <a key="sig" href={`/api/files/${p.acceptance.signatureFileId}`} target="_blank" rel="noreferrer"><img src={`/api/files/${p.acceptance.signatureFileId}`} alt={`Signature of ${p.acceptance.name}`} className="max-h-14 rounded border border-line bg-white p-1" /></a>
+              ) : ""],
               ["Signed copy", p.signedFileId ? <a key="s" href={`/api/files/${p.signedFileId}`} className="text-brand hover:underline">Download</a> : ""],
             ]} />
             {p.versions.length > 0 && (
@@ -76,7 +80,7 @@ export default async function ProposalPage({ params, searchParams }: { params: P
           {!["accepted", "declined"].includes(p.status) && (
             <Card title={p.status === "draft" ? "Send to client" : "Send again"}>
               {p.content.validUntil < t ? <p className="text-sm text-red-700">The valid-until date has passed. Edit the proposal to extend it first.</p> : (
-                <ActionForm action={sendProposalAction} className="space-y-3" confirm={{ title: "Send this proposal?", summary: `${data.company.name}'s contacts will get an email with a link to view, accept or decline ${p.reference} (${formatMoney(p.total, p.content.currency)}).`, confirmLabel: "Send proposal" }}>
+                <ActionForm action={sendProposalAction} className="space-y-3" confirm={{ title: "Send this proposal?", summary: `${data.company.name}'s contacts will get an email with a link to view, sign or decline ${p.reference} (${formatMoney(p.total, p.content.currency)}).`, confirmLabel: "Send proposal" }}>
                   <input type="hidden" name="id" value={id} />
                   <Checkbox name="attachPdf" label="Attach the PDF to the email" defaultChecked />
                   <SubmitButton>{p.status === "draft" ? "Send proposal" : "Resend"}</SubmitButton>

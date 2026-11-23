@@ -8,7 +8,7 @@ import {
   fileFrom, formObject, moneyField, oid, parseDiscount, parseEmails, parseItems, parseTax, parseWith,
   zBool, zCurrency, zDate, zEmail, zId, zInt, zOptDate, zOptText, zText,
 } from "@/lib/forms";
-import { validateUpload, UploadError, storeFile } from "@/lib/storage";
+import { validateUpload, UploadError, storeFile, deleteStoredObjects } from "@/lib/storage";
 import { formatMoney, parseRateBp } from "@/lib/money";
 import { parseOffsets } from "@/lib/schedule";
 import type { Actor } from "@/lib/services/audit";
@@ -87,16 +87,25 @@ const contactSchema = z.object({
 export async function createClientAction(fd: FormData): Promise<ActionResult> {
   return run("createClient", async (actor) => {
     const d = formObject(fd);
-    const contact = parseWith(contactSchema, d);
-    const existing = d.mode === "existing";
+    const existing = d.clientMode === "existing";
+    const company = companyFrom(d);
+    const contact = existing ? undefined : parseWith(contactSchema, d);
     const res = await companies.createClient(actor, {
-      contact: { name: contact["contact.name"], email: contact["contact.email"], phone: contact["contact.phone"], designation: contact["contact.designation"] },
-      company: existing ? undefined : companyFrom(d),
-      existingCompanyId: existing ? parseWith(z.object({ existingCompanyId: zId }), d).existingCompanyId : undefined,
+      company,
+      contact: contact && { name: contact["contact.name"], email: contact["contact.email"], phone: contact["contact.phone"], designation: contact["contact.designation"] },
+      existingUserId: existing ? oidField(d.existingUserId) : undefined,
       sendInvite: d.sendInvite === "on",
     });
-    return { ok: true, message: res.invited ? `Client saved. Invitation sent to ${res.user.email}.` : "Client saved.", redirect: `/admin/companies/${res.company._id}` };
+    const message = res.existingClient
+      ? `${res.company.name} added to ${res.user.name}'s account. They can switch to it in the portal.`
+      : res.invited ? `Client saved. Invitation sent to ${res.user.email}.` : "Client saved.";
+    return { ok: true, message, redirect: `/admin/companies/${res.company._id}` };
   });
+}
+
+function oidField(v: string | undefined) {
+  if (!v || !ObjectId.isValid(v)) throw new AppError("Please choose an existing client.", "existingUserId");
+  return new ObjectId(v);
 }
 
 export async function checkDuplicatesAction(email: string, companyName: string) {
@@ -138,6 +147,21 @@ export async function archiveCompanyAction(fd: FormData): Promise<ActionResult> 
     const archive = fd.get("archive") === "1";
     await companies.setCompanyArchived(actor, oid(String(fd.get("id"))), archive);
     return { ok: true, message: archive ? "Company archived. Its active plans were paused." : "Company restored." };
+  });
+}
+
+/** Admins and the super admin may permanently delete a company once it is archived. */
+export async function deleteCompanyAction(fd: FormData): Promise<ActionResult> {
+  return run("deleteCompany", async (actor) => {
+    const id = oid(String(fd.get("id")));
+    const company = await companies.getCompany(id);
+    if (!company) throw new AppError("Company not found.");
+    if (String(fd.get("confirmName") ?? "").trim().toLowerCase() !== company.name.toLowerCase()) {
+      throw new AppError("Type the company name exactly to confirm.", "confirmName");
+    }
+    const res = await companies.deleteArchivedCompany(actor, id);
+    await deleteStoredObjects(res.fileKeys);
+    return { ok: true, message: `${res.name} was deleted permanently.`, redirect: "/admin/companies?status=archived" };
   });
 }
 

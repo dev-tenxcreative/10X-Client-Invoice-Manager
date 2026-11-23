@@ -1,3 +1,5 @@
+import { LOGO_HEIGHT, LOGO_PNG_BASE64, LOGO_WIDTH } from "./logo-data";
+
 /** Brand colours taken from the 10X Creative logo and sample documents. */
 export const BRAND = {
   red: "#D71920",
@@ -7,19 +9,14 @@ export const BRAND = {
   soft: "#F7F7F8",
 };
 
-/** Vector logo mark: "10" in brand red and the red/dark crossed X. */
+/** The 10X Creative logo (black wordmark) as an <img>, embedded as a data URI. */
 export function logoSvg(height = 44): string {
-  const w = Math.round((height * 128) / 60);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${height}" viewBox="0 0 128 60" role="img" aria-label="10X Creative">
-  <text x="0" y="50" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-weight="900" font-size="56" letter-spacing="-4" fill="${BRAND.red}">10</text>
-  <path d="M68 10 H82 L114 58 H100 Z" fill="${BRAND.ink}"/>
-  <path d="M112 0 H126 L88 60 H74 Z" fill="${BRAND.red}"/>
-</svg>`;
+  const w = Math.round((height * LOGO_WIDTH) / LOGO_HEIGHT);
+  return `<img src="data:image/png;base64,${LOGO_PNG_BASE64}" width="${w}" height="${height}" alt="10X Creative" style="display:block;width:${w}px;height:${height}px">`;
 }
 
 export function brandLockup(height = 44): string {
   return `<div style="display:flex;align-items:center;gap:10px">${logoSvg(height)}<div style="line-height:1.1">
-    <div style="font-weight:800;font-size:${Math.round(height * 0.42)}px;color:${BRAND.ink};letter-spacing:-0.2px">10X Creative</div>
     <div style="font-size:${Math.max(8, Math.round(height * 0.2))}px;color:${BRAND.muted}">Digital Marketing &amp; Web Development</div>
   </div></div>`;
 }

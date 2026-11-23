@@ -83,6 +83,17 @@ export async function storeFile(input: {
   return doc;
 }
 
+/** Removes stored objects. Best effort: failures are logged, never thrown. */
+export async function deleteStoredObjects(keys: string[]): Promise<void> {
+  if (!keys.length) return;
+  try {
+    const b = await bucket();
+    await Promise.all(keys.map((k) => b.delete(k).catch((e) => console.error("R2 delete failed", k, e))));
+  } catch (e) {
+    console.error("R2 cleanup skipped", e);
+  }
+}
+
 export async function readFile(file: FileDoc): Promise<Uint8Array> {
   const b = await bucket();
   const obj = await b.get(file.key);

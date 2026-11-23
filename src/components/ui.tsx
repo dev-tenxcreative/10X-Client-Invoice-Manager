@@ -183,16 +183,11 @@ export function DL({ items }: { items: [string, React.ReactNode][] }) {
   );
 }
 
+/** Default 10X Creative logo (public/images/logo/10X-black.png). */
 export function Logo({ className }: { className?: string }) {
   return (
-    <span className={clsx("inline-flex items-center gap-2", className)}>
-      <svg viewBox="0 0 128 60" className="h-7 w-auto" aria-hidden>
-        <text x="0" y="50" fontFamily="Inter, Arial, sans-serif" fontWeight="900" fontSize="56" letterSpacing="-4" fill="#D71920">10</text>
-        <path d="M68 10 H82 L114 58 H100 Z" fill="#1F2128" />
-        <path d="M112 0 H126 L88 60 H74 Z" fill="#D71920" />
-      </svg>
-      <span className="text-base font-extrabold tracking-tight text-ink">Creative</span>
-    </span>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src="/images/logo/10X-black.png" alt="10X Creative" width={917} height={180} className={clsx("w-auto", className ?? "h-6")} />
   );
 }
 

@@ -252,8 +252,11 @@ export interface ProposalDoc extends Totals {
     at: Date;
     ip?: string;
     version: number;
-    method: "online" | "manual";
+    /** "online" = legacy click-to-accept (kept for old records). */
+    method: "online" | "manual" | "signed_upload" | "signature";
     userId?: ObjectId;
+    /** Digital signature image (method "signature"). */
+    signatureFileId?: ObjectId;
   };
   decline?: { reason?: string; at: Date; userId?: ObjectId };
   sentAt?: Date;
@@ -273,7 +276,7 @@ export interface FileDoc {
   contentType: string;
   size: number;
   companyId?: ObjectId;
-  kind: "invoice_upload" | "proposal_upload" | "proposal_signed" | "receipt" | "slip" | "invoice_pdf" | "proposal_pdf" | "logo" | "test";
+  kind: "invoice_upload" | "proposal_upload" | "proposal_signed" | "signature" | "receipt" | "slip" | "invoice_pdf" | "proposal_pdf" | "logo" | "test";
   relatedId?: ObjectId;
   uploadedBy?: ObjectId;
   createdAt: Date;

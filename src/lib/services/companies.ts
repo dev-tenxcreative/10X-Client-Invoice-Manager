@@ -32,59 +32,75 @@ export async function checkDuplicates(input: { email?: string; companyName?: str
   const c = await cols();
   const out: { email?: string; companyName?: string } = {};
   if (input.email && (await c.users.findOne({ email: normaliseEmail(input.email) }))) {
-    out.email = "A user with this email already exists. Use \"Add contact\" on their company instead.";
+    out.email = "A client with this email already exists. Choose \"Existing client\" to add a new company for them.";
   }
   if (input.companyName && (await c.companies.findOne({ nameLower: input.companyName.trim().toLowerCase() }))) {
-    out.companyName = "A company with this name already exists. Switch on \"Add to an existing company\".";
+    out.companyName = "A company with this name already exists.";
   }
   return out;
 }
 
 /**
- * "New client": company (new or existing) + contact user + membership + invitation token, in one
- * transaction. The invitation email is sent only after the transaction commits.
+ * "New client": always creates a new company, for either
+ *  - a new contact person (user + membership + optional invitation), or
+ *  - an existing client, who then has one more company (clients can own several companies;
+ *    they switch between them in the portal).
+ * Everything runs in one transaction; the invitation email is sent after it commits.
  */
 export async function createClient(
   actor: Actor,
-  input: { contact: ContactInput; company?: CompanyInput; existingCompanyId?: ObjectId; sendInvite: boolean; isDemo?: boolean },
-): Promise<{ company: CompanyDoc; user: UserDoc; invited: boolean }> {
-  const dup = await checkDuplicates({ email: input.contact.email, companyName: input.existingCompanyId ? undefined : input.company?.name });
+  input: { company: CompanyInput; contact?: ContactInput; existingUserId?: ObjectId; sendInvite: boolean; isDemo?: boolean },
+): Promise<{ company: CompanyDoc; user: UserDoc; invited: boolean; existingClient: boolean }> {
+  if (!input.contact === !input.existingUserId) throw new AppError("Choose a new or an existing client.");
+  const dup = await checkDuplicates({ email: input.contact?.email, companyName: input.company.name });
   if (dup.email) throw new AppError(dup.email, "contact.email");
   if (dup.companyName) throw new AppError(dup.companyName, "company.name");
 
   const result = await withTransaction(async (session) => {
     const c = await cols();
-    let company: CompanyDoc | null;
-    if (input.existingCompanyId) {
-      company = await c.companies.findOne({ _id: input.existingCompanyId }, { session });
-      if (!company) throw new AppError("That company no longer exists.", "existingCompanyId");
+    let user: UserDoc | null;
+    if (input.existingUserId) {
+      user = await c.users.findOne({ _id: input.existingUserId }, { session });
+      if (!user || user.role !== "client") throw new AppError("Please choose an existing client.", "existingUserId");
+      if (user.status === "deactivated") throw new AppError("This client is deactivated. Reactivate them first.", "existingUserId");
     } else {
-      if (!input.company) throw new AppError("Company details are required.");
-      const now = new Date();
-      company = {
-        _id: new ObjectId(),
-        ...input.company,
-        name: input.company.name.trim(),
-        nameLower: input.company.name.trim().toLowerCase(),
-        status: "active",
-        isDemo: input.isDemo,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await c.companies.insertOne(company, { session });
+      user = await createUser({ ...input.contact!, role: "client", isDemo: input.isDemo }, session);
     }
-    const user = await createUser({ ...input.contact, role: "client", isDemo: input.isDemo }, session);
-    await c.memberships.insertOne(
-      { _id: new ObjectId(), userId: user._id, companyId: company._id, isPrimary: true, createdAt: new Date() },
-      { session },
-    );
-    const token = input.sendInvite ? await createActivationToken(user._id, session) : null;
-    await audit(actor, "client.create", "company", company._id, undefined, { company: company.name, contact: user.email, newCompany: !input.existingCompanyId }, session);
+    const now = new Date();
+    const company: CompanyDoc = {
+      _id: new ObjectId(),
+      ...input.company,
+      name: input.company.name.trim(),
+      nameLower: input.company.name.trim().toLowerCase(),
+      status: "active",
+      isDemo: input.isDemo,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await c.companies.insertOne(company, { session });
+    await c.memberships.insertOne({ _id: new ObjectId(), userId: user._id, companyId: company._id, isPrimary: true, createdAt: now }, { session });
+    const token = !input.existingUserId && input.sendInvite ? await createActivationToken(user._id, session) : null;
+    await audit(actor, input.existingUserId ? "client.add_company" : "client.create", "company", company._id, undefined,
+      { company: company.name, contact: user.email, existingClient: Boolean(input.existingUserId) }, session);
     return { company, user, token };
   });
 
   if (result.token) await sendActivationEmail(result.user, result.token);
-  return { company: result.company, user: result.user, invited: Boolean(result.token) };
+  return { company: result.company, user: result.user, invited: Boolean(result.token), existingClient: Boolean(input.existingUserId) };
+}
+
+/** Clients for the "Existing client" picker, with the companies they already belong to. */
+export async function listClientsWithCompanies() {
+  const c = await cols();
+  const users = await c.users.find({ role: "client", status: { $ne: "deactivated" } }).sort({ name: 1 }).limit(2000).toArray();
+  const ms = await c.memberships.find({ userId: { $in: users.map((u) => u._id) } }).toArray();
+  const cos = await c.companies.find({ _id: { $in: ms.map((m) => m.companyId) } }, { projection: { name: 1 } }).toArray();
+  return users.map((u) => ({
+    id: u._id.toHexString(),
+    name: u.name,
+    email: u.email,
+    companies: ms.filter((m) => m.userId.equals(u._id)).map((m) => cos.find((x) => x._id.equals(m.companyId))?.name).filter((n): n is string => Boolean(n)),
+  }));
 }
 
 export async function addContact(actor: Actor, companyId: ObjectId, contact: ContactInput, sendInvite: boolean) {
@@ -150,12 +166,70 @@ export async function updateBillingByClient(actor: Actor, companyId: ObjectId, i
     { billingAddress: before.billingAddress, city: before.city, country: before.country, billingEmails: before.billingEmails }, input);
 }
 
-/** Companies are archived, never deleted. */
+/** Archive / restore. Archived companies can then be deleted permanently (deleteArchivedCompany). */
 export async function setCompanyArchived(actor: Actor, companyId: ObjectId, archived: boolean) {
   const c = await cols();
   await c.companies.updateOne({ _id: companyId }, { $set: { status: archived ? "archived" : "active", updatedAt: new Date() } });
   if (archived) await c.recurringPlans.updateMany({ companyId, status: "active" }, { $set: { status: "paused", updatedAt: new Date() } });
   await audit(actor, archived ? "company.archive" : "company.unarchive", "company", companyId);
+}
+
+/**
+ * Permanently deletes an archived company and everything that belongs only to it: invoices,
+ * payments, submissions, plans, proposals, reminder/email logs, file records, and contacts who
+ * belong to no other company. Contacts linked to other companies keep their account. Audit logs
+ * and document-number counters are kept. Stored file objects are removed after the commit
+ * (best effort). Returns the storage keys of the deleted files.
+ */
+export async function deleteArchivedCompany(actor: Actor, companyId: ObjectId): Promise<{ name: string; fileKeys: string[] }> {
+  return withTransaction(async (session) => {
+    const c = await cols();
+    const company = await c.companies.findOne({ _id: companyId }, { session });
+    if (!company) throw new NotFoundError("Company not found.");
+    if (company.status !== "archived") throw new AppError("Archive the company before deleting it.");
+
+    const idsOf = (docs: { _id: ObjectId }[]) => docs.map((d) => d._id);
+    const opts = { session, projection: { _id: 1 } };
+    const [invoiceIds, proposalIds, paymentIds, submissionIds, planIds] = await Promise.all([
+      c.invoices.find({ companyId }, opts).toArray().then(idsOf),
+      c.proposals.find({ companyId }, opts).toArray().then(idsOf),
+      c.payments.find({ companyId }, opts).toArray().then(idsOf),
+      c.paymentSubmissions.find({ companyId }, opts).toArray().then(idsOf),
+      c.recurringPlans.find({ companyId }, opts).toArray().then(idsOf),
+    ]);
+    const relatedIds = [...invoiceIds, ...proposalIds, ...paymentIds, ...submissionIds, ...planIds, companyId];
+
+    const files = await c.files.find({ $or: [{ companyId }, { relatedId: { $in: relatedIds } }] }, { session }).toArray();
+
+    // Contacts: drop this membership; delete the user when it was their only company.
+    const memberships = await c.memberships.find({ companyId }, { session }).toArray();
+    const userIds = memberships.map((m) => m.userId);
+    const stillLinked = await c.memberships.distinct("userId", { userId: { $in: userIds }, companyId: { $ne: companyId } }, { session });
+    const orphanIds = userIds.filter((u) => !stillLinked.some((s) => (s as ObjectId).equals(u)));
+    const orphans = await c.users.find({ _id: { $in: orphanIds }, role: "client" }, { session }).toArray();
+    const orphanUserIds = orphans.map((u) => u._id);
+
+    await c.reminderLogs.deleteMany({ invoiceId: { $in: invoiceIds } }, { session });
+    await c.emailLogs.deleteMany({ "related.id": { $in: relatedIds } }, { session });
+    await c.invoices.deleteMany({ companyId }, { session });
+    await c.proposals.deleteMany({ companyId }, { session });
+    await c.payments.deleteMany({ companyId }, { session });
+    await c.paymentSubmissions.deleteMany({ companyId }, { session });
+    await c.recurringPlans.deleteMany({ companyId }, { session });
+    await c.files.deleteMany({ _id: { $in: files.map((f) => f._id) } }, { session });
+    await c.memberships.deleteMany({ companyId }, { session });
+    await c.sessions.deleteMany({ userId: { $in: orphanUserIds } }, { session });
+    await c.authTokens.deleteMany({ userId: { $in: orphanUserIds } }, { session });
+    await c.users.deleteMany({ _id: { $in: orphanUserIds } }, { session });
+    await c.companies.deleteOne({ _id: companyId }, { session });
+
+    await audit(actor, "company.delete", "company", companyId, { name: company.name }, {
+      invoices: invoiceIds.length, proposals: proposalIds.length, payments: paymentIds.length,
+      submissions: submissionIds.length, plans: planIds.length, files: files.length,
+      contactsDeleted: orphans.map((u) => u.email), contactsUnlinked: userIds.length - orphanUserIds.length,
+    }, session);
+    return { name: company.name, fileKeys: files.map((f) => f.key) };
+  });
 }
 
 export async function listCompanies(opts: { q?: string; status?: "active" | "archived" | "all" } = {}) {

@@ -4,7 +4,7 @@ import { ObjectId } from "mongodb";
 import { Card, DL, EmptyState, LinkButton, MoneyList, PageHeader, Stat, StatusBadge, Table, Tabs, Td, Th, Money } from "@/components/ui";
 import { InvoiceTable, PaymentTable, ProposalTable } from "@/components/tables";
 import { ActionButton, ActionForm, Checkbox, Field, Select, SubmitButton, TextArea } from "@/components/client/action-form";
-import { addContactAction, archiveCompanyAction, unlinkContactAction, updateCompanyAction, userInviteAction } from "@/app/actions/admin";
+import { addContactAction, archiveCompanyAction, deleteCompanyAction, unlinkContactAction, updateCompanyAction, userInviteAction } from "@/app/actions/admin";
 import { viewAsClientAction } from "@/app/actions/auth";
 import { cols } from "@/lib/db";
 import { companyContacts } from "@/lib/services/companies";
@@ -95,12 +95,23 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
             </ActionForm>
           </Card>
           <Card title="Archive">
-            <p className="mb-3 text-sm text-muted">Companies with documents are never deleted. Archiving hides the company from lists and pauses its plans. History stays available.</p>
+            <p className="mb-3 text-sm text-muted">Archiving hides the company from lists and pauses its plans. History stays available. Once archived, the company can be deleted permanently.</p>
             <ActionButton action={archiveCompanyAction} fields={{ id, archive: company.status === "archived" ? "0" : "1" }} variant="danger"
               confirm={{ title: company.status === "archived" ? "Restore this company?" : "Archive this company?", summary: company.status === "archived" ? `${company.name} will appear in lists again.` : `${company.name} will be hidden from lists and ${planList.filter((p) => p.status === "active").length} active plan(s) will be paused.`, danger: true }}>
               {company.status === "archived" ? "Restore company" : "Archive company"}
             </ActionButton>
           </Card>
+          {company.status === "archived" && (
+            <Card title="Delete permanently">
+              <p className="mb-3 text-sm text-muted">Removes this company and all its invoices, proposals, payments, plans, files and logs from the database. Contacts who belong to no other company are deleted too. This cannot be undone. The audit log keeps a record of the deletion.</p>
+              <ActionForm action={deleteCompanyAction} className="flex flex-col gap-3 sm:flex-row sm:items-end"
+                confirm={{ title: "Delete this company permanently?", summary: `${company.name} and all of its data will be erased. This cannot be undone.`, confirmLabel: "Delete permanently", danger: true }}>
+                <input type="hidden" name="id" value={id} />
+                <div className="sm:w-80"><Field label={`Type "${company.name}" to confirm`} name="confirmName" required autoComplete="off" /></div>
+                <SubmitButton variant="danger">Delete permanently</SubmitButton>
+              </ActionForm>
+            </Card>
+          )}
         </div>
       )}
 
@@ -125,6 +136,7 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
                         </>}
                         {u.status === "deactivated" && <ActionButton action={userInviteAction} fields={{ userId: u._id.toHexString(), op: u.passwordHash ? "reactivate" : "resend" }}>{u.passwordHash ? "Reactivate" : "Invite again"}</ActionButton>}
                         {u.status === "active" && <ActionButton action={userInviteAction} fields={{ userId: u._id.toHexString(), op: "deactivate" }} variant="danger" confirm={{ title: "Deactivate this contact?", summary: `${u.name} will be signed out and cannot sign in.`, danger: true }}>Deactivate</ActionButton>}
+                        {u.status !== "deactivated" && <LinkButton href={`/admin/companies/new?client=${u._id}`} variant="secondary">Add company</LinkButton>}
                         <ActionButton action={unlinkContactAction} fields={{ userId: u._id.toHexString(), companyId: id }} variant="ghost" confirm={{ title: "Remove from this company?", summary: `${u.name} will no longer see ${company.name}'s documents.` }}>Remove</ActionButton>
                       </div>
                     </Td>

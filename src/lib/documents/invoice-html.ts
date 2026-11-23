@@ -159,7 +159,7 @@ table.items th.r { text-align: right; }
 ${isPaid ? `<div class="stamp paid">PAID${inv.lastPaymentDate ? `<small>${e(formatDate(inv.lastPaymentDate))}</small>` : ""}</div>` : ""}
 ${isVoid ? `<div class="stamp void">VOID</div>` : ""}
 <div class="head">
-  <div>${logoSvg(46)}<div class="brand-name">${e(s.legalName)}</div><div class="brand-tag">Digital Marketing &amp; Web Development</div></div>
+  <div>${logoSvg(30)}<div class="brand-name">${e(s.legalName)}</div><div class="brand-tag">Digital Marketing &amp; Web Development</div></div>
   <div class="title">
     <h1>Invoice</h1>
     <table>${rows([["Invoice no.", inv.number], ["Issue date", formatDate(inv.issueDate)], ["Due date", formatDate(inv.dueDate)]])}</table>

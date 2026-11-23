@@ -64,7 +64,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </ActionForm>
           </Card>
           <Card title="Logo file">
-            <p className="mb-3 text-sm text-muted">Documents use the built-in vector 10X logo. You can store the original logo file here for reference.{s.logoFileId && <> <a className="text-brand hover:underline" href={`/api/files/${s.logoFileId}`}>View current file</a></>}</p>
+            <p className="mb-3 text-sm text-muted">The portal, documents and emails use the default 10X Creative logo (public/images/logo/10X-black.png). You can store the original logo file here for reference.{s.logoFileId && <> <a className="text-brand hover:underline" href={`/api/files/${s.logoFileId}`}>View current file</a></>}</p>
             <ActionForm action={saveSettingsAction} className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <input type="hidden" name="section" value="logo" />
               <FileField name="file" label="Logo (PNG, JPG or PDF)" />

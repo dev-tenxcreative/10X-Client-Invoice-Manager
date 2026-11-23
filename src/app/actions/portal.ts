@@ -7,7 +7,7 @@ import { fileFrom, formObject, moneyField, oid, parseEmails, parseWith, zDate, z
 import { validateUpload, UploadError } from "@/lib/storage";
 import { limited } from "@/lib/auth/rate-limit";
 import { submitSlip } from "@/lib/services/payments";
-import { acceptOnline, declineOnline } from "@/lib/services/proposals";
+import { acceptWithSignature, acceptWithSignedCopy, declineOnline } from "@/lib/services/proposals";
 import { updateBillingByClient } from "@/lib/services/companies";
 import { getInvoice } from "@/lib/services/invoices";
 
@@ -42,14 +42,41 @@ export async function submitSlipAction(fd: FormData): Promise<ActionResult> {
   }
 }
 
-export async function acceptProposalAction(fd: FormData): Promise<ActionResult> {
+async function uploadedFile(fd: FormData, field: string, opts: { pdfOnly?: boolean } = {}) {
+  const f = fileFrom(fd, field);
+  try {
+    return { bytes: await validateUpload(f, opts), name: f!.name };
+  } catch (e) {
+    if (e instanceof UploadError) throw new AppError(e.message, field);
+    throw e;
+  }
+}
+
+/** Option 1: download the PDF, sign it, upload the signed copy. */
+export async function acceptSignedCopyAction(fd: FormData): Promise<ActionResult> {
   try {
     const c = await ctx();
     const d = formObject(fd);
-    await acceptOnline(c.auth.actor, c.companyIds, oid(d.id), { name: d.name ?? "", designation: d.designation ?? "", agree: d.agree === "on" });
-    return { ok: true, message: "Thank you. The proposal is accepted and our team has been notified." };
+    if (await limited(`upload:${c.auth.user._id}`, 20, 60 * 60 * 1000)) throw new AppError("Too many uploads. Please try again later.");
+    const file = await uploadedFile(fd, "file");
+    await acceptWithSignedCopy(c.auth.actor, c.companyIds, oid(d.id), { name: d.name ?? "", designation: d.designation ?? "" }, file);
+    return { ok: true, message: "Thank you. We received your signed copy and our team has been notified." };
   } catch (e) {
-    return toActionError(e, "acceptProposal");
+    return toActionError(e, "acceptSignedCopy");
+  }
+}
+
+/** Option 2: digital signature (signature image placed into the acceptance section). */
+export async function acceptSignatureAction(fd: FormData): Promise<ActionResult> {
+  try {
+    const c = await ctx();
+    const d = formObject(fd);
+    if (await limited(`upload:${c.auth.user._id}`, 20, 60 * 60 * 1000)) throw new AppError("Too many uploads. Please try again later.");
+    const image = await uploadedFile(fd, "signature");
+    await acceptWithSignature(c.auth.actor, c.companyIds, oid(d.id), { name: d.name ?? "", designation: d.designation ?? "", agree: d.agree === "on" }, image);
+    return { ok: true, message: "Thank you. Your signature was added to the proposal and our team has been notified." };
+  } catch (e) {
+    return toActionError(e, "acceptSignature");
   }
 }
 

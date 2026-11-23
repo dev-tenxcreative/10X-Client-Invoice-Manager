@@ -161,8 +161,11 @@ Test accounts (local run): super admin `dev@tenxcreative.com` (activated from th
 | PRO-03 | P1 | Local | Edit after sending | Saved as new version | NOT RUN |
 | PRO-04 | P0 | Local | Send proposal (no PDF attachment) | Status Sent, email logged | PASS |
 | PRO-05 | P1 | Local | Send with PDF attached / download PDF | PDF correct | HOLD |
-| PRO-06 | P0 | Local | Client accepts online (name, designation, agree box) | Status Accepted, admins notified | PASS |
-| PRO-07 | P1 | Local | Client accepts without ticking agree | Refused | PASS (server check) |
+| PRO-06 | P0 | Local | Client signs with digital signature (PNG/JPG image, name, designation, agree box) | Status Accepted, signature shown in Acceptance section of screen view and PDF, admins notified | HOLD (needs R2) |
+| PRO-06b | P0 | Local | Client downloads PDF, signs, uploads signed copy (PDF/JPG/PNG) | Status Accepted, signed copy downloadable by admin and client, admins notified | HOLD (needs R2) |
+| PRO-06c | P1 | Local | Digital signature on an uploaded (PDF) proposal | Signed copy = original PDF + signed Acceptance page; "Download PDF" returns it | HOLD (needs R2) |
+| PRO-06d | P1 | Local | Signature image over 2 MB, or a PDF given as signature | Refused with a field error | HOLD (needs R2) |
+| PRO-07 | P1 | Local | Client signs digitally without ticking agree | Refused | HOLD |
 | PRO-08 | P1 | Local | Client declines with reason | Status Declined, admins notified | NOT RUN |
 | PRO-09 | P1 | Local | Admin marks accepted manually (with signed copy) | Accepted | HOLD |
 | PRO-10 | P1 | Local | Create invoices from payment schedule | Draft invoices per milestone | NOT RUN |

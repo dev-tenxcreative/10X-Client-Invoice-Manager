@@ -12,6 +12,25 @@ export interface ProposalDocData {
   company: CompanyDoc;
   contactName?: string;
   settings: SettingsDoc;
+  /** data: URI of the client's digital signature image, when they signed that way. */
+  signatureSrc?: string;
+}
+
+type Acceptance = NonNullable<ProposalDoc["acceptance"]>;
+
+/** Short description of how a proposal was accepted (screens, PDF, emails). */
+export function acceptanceMethodLabel(method: Acceptance["method"]): string {
+  switch (method) {
+    case "signature": return "Signed with a digital signature";
+    case "signed_upload": return "Signed copy uploaded by the client";
+    case "manual": return "Signed copy on file";
+    default: return "Accepted online";
+  }
+}
+
+/** Methods for which we add the "acceptance record" page to the document. */
+export function hasAcceptanceRecord(method?: Acceptance["method"]) {
+  return method === "online" || method === "signature" || method === "signed_upload";
 }
 
 export function proposalHeaderLine(d: Pick<ProposalDocData, "proposal" | "company">) {
@@ -59,15 +78,10 @@ export function renderProposalHtml(d: ProposalDocData, mode: "screen" | "print" 
   const tableFor: Record<string, string> = { investment: investmentTable, payment_schedule: scheduleTable, timeline: timelineTable };
 
   const acc = p.acceptance;
-  const sections = visible
-    .map((sec, i) => {
-      const n = i + 1;
-      let inner = sec.body ? `<div class="rich">${richTextToHtml(sec.body)}</div>` : "";
-      if (TABLE_SECTIONS.has(sec.key)) inner += tableFor[sec.key] ?? "";
-      if (sec.key === "acceptance") {
-        inner += `<div class="sign">
+  const signBlock = `<div class="sign">
           <div class="sig"><div class="label">For the client: ${e(company.name)}</div>
-            ${acc ? `<div class="accepted">Accepted ${acc.method === "online" ? "online" : "(signed copy on file)"}</div>
+            ${acc ? `<div class="accepted">${e(acceptanceMethodLabel(acc.method))}</div>
+              ${d.signatureSrc ? `<img class="sigimg" src="${e(d.signatureSrc)}" alt="Signature of ${e(acc.name)}"><div class="line thin"></div><div class="cap">Signature</div>` : ""}
               <table class="kv"><tr><td>Name</td><td>${e(acc.name)}</td></tr><tr><td>Designation</td><td>${e(acc.designation)}</td></tr><tr><td>Date</td><td>${e(formatDateTime(acc.at))}</td></tr></table>`
               : `<div class="line"></div><div class="cap">Signature</div><div class="line"></div><div class="cap">Name and designation</div><div class="line"></div><div class="cap">Date</div>`}
           </div>
@@ -76,23 +90,34 @@ export function renderProposalHtml(d: ProposalDocData, mode: "screen" | "print" 
             <div class="signame">${e(s.signatoryName)}</div><div class="cap">${e(s.signatoryTitle)}</div>
             <div class="line"></div><div class="cap">Date</div>
           </div></div>`;
-      }
+  const hasAcceptanceSection = visible.some((x) => x.key === "acceptance");
+  const sections = visible
+    .map((sec, i) => {
+      const n = i + 1;
+      let inner = sec.body ? `<div class="rich">${richTextToHtml(sec.body)}</div>` : "";
+      if (TABLE_SECTIONS.has(sec.key)) inner += tableFor[sec.key] ?? "";
+      if (sec.key === "acceptance") inner += signBlock;
       return `<section class="sec${sec.key === "acceptance" || sec.key === "terms" ? " newpage" : ""}" id="s-${e(sec.key)}"><h2><span class="n">${n}.</span> ${e(sec.title)}</h2>${inner}</section>`;
     })
-    .join("");
+    .join("")
+    // The acceptance section is hidden but the client signed: still show the signatures.
+    + (!hasAcceptanceSection && acc ? `<section class="sec newpage" id="s-acceptance"><h2>Acceptance</h2>${signBlock}</section>` : "");
 
-  const acceptanceRecord = acc && acc.method === "online"
-    ? `<section class="sec newpage"><h2>Digital acceptance record</h2>
-        <p>This proposal was accepted online through the 10X Creative client portal.</p>
+  const acceptanceRecord = acc && hasAcceptanceRecord(acc.method)
+    ? `<section class="sec newpage"><h2>Acceptance record</h2>
+        <p>This proposal was accepted through the 10X Creative client portal.</p>
         <table class="kv big">
           <tr><td>Proposal</td><td>${e(p.reference)} (version ${acc.version})</td></tr>
+          <tr><td>Method</td><td>${e(acceptanceMethodLabel(acc.method))}</td></tr>
           <tr><td>Accepted by</td><td>${e(acc.name)}</td></tr>
           <tr><td>Designation</td><td>${e(acc.designation)}</td></tr>
           <tr><td>Company</td><td>${e(company.name)}</td></tr>
           <tr><td>Date and time</td><td>${e(formatDateTime(acc.at))} (Asia/Colombo)</td></tr>
           ${acc.ip ? `<tr><td>IP address</td><td>${e(acc.ip)}</td></tr>` : ""}
-          <tr><td>Confirmation</td><td>Ticked "I agree to this proposal and its terms"</td></tr>
-        </table></section>`
+          ${acc.method !== "signed_upload" ? `<tr><td>Confirmation</td><td>Ticked "I agree to this proposal and its terms"</td></tr>` : `<tr><td>Signed copy</td><td>Kept on file in the client portal</td></tr>`}
+        </table>
+        ${d.signatureSrc ? `<div style="margin-top:18px"><div class="cap">Signature</div><img class="sigimg" src="${e(d.signatureSrc)}" alt="Signature of ${e(acc.name)}"></div>` : ""}
+      </section>`
     : "";
 
   const toc = showToc
@@ -143,11 +168,13 @@ table.sum tr.tot td { border-top: 2px solid ${BRAND.red}; font-weight: 800; font
 .sig .cap { font-size: 8pt; color: ${BRAND.muted}; margin-top: 3px; }
 .sig .signame { margin-top: 6px; font-weight: 600; }
 .accepted { color: #065F46; font-weight: 700; margin: 6px 0; }
+.sigimg { display: block; max-width: 220px; max-height: 80px; object-fit: contain; margin-top: 8px; }
+.sig .line.thin { height: 0; margin-top: 2px; }
 table.kv td { padding: 3px 14px 3px 0; font-size: 9.5pt; } table.kv td:first-child { color: ${BRAND.muted}; }
 table.kv.big td { padding: 6px 18px 6px 0; font-size: 10.5pt; }
 </style></head><body class="${mode}"><div class="wrap">
 <section class="cover">
-  <div>${logoSvg(52)}</div>
+  <div>${logoSvg(40)}</div>
   <div class="rule"></div>
   <h1>Proposal for ${e(company.name)}</h1>
   ${c.projectTitle ? `<div class="project">${e(c.projectTitle)}</div>` : ""}

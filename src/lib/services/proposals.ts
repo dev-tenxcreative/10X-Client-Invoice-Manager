@@ -6,11 +6,12 @@ import { computeTotals, formatMoney, formatQty, formatRate, normaliseItems, spli
 import { addDays, formatDate, formatDateTime, isDateString, today } from "../dates";
 import { sha256 } from "../auth/crypto";
 import { richTextToPlain, slugFileName } from "../text";
-import { renderProposalHtml, proposalHeaderLine } from "../documents/proposal-html";
+import { renderProposalHtml, proposalHeaderLine, acceptanceMethodLabel, hasAcceptanceRecord } from "../documents/proposal-html";
 import { PROPOSAL_TEMPLATES, TABLE_SECTIONS, templateSections } from "../documents/proposal-templates";
 import { renderPdf } from "../pdf/render";
 import type { Block } from "../pdf/fallback";
 import { storeFile, getFileDoc, readFile } from "../storage";
+import { appendSignaturePage } from "../pdf/sign";
 import { adminEmails, sendEmail } from "../email";
 import { getSettings } from "./settings";
 import { audit, type Actor } from "./audit";
@@ -159,10 +160,42 @@ export async function proposalDocData(p: ProposalDoc) {
   const [company, settings] = await Promise.all([c.companies.findOne({ _id: p.companyId }), getSettings()]);
   if (!company) throw new NotFoundError();
   const r = await companyRecipients(p.companyId);
-  return { proposal: p, content: p.content, totals: { subtotal: p.subtotal, discountTotal: p.discountTotal, taxTotal: p.taxTotal, total: p.total }, company, contactName: r.primary?.name, settings };
+  const signature = await loadSignature(p);
+  return {
+    proposal: p, content: p.content, totals: { subtotal: p.subtotal, discountTotal: p.discountTotal, taxTotal: p.taxTotal, total: p.total },
+    company, contactName: r.primary?.name, settings,
+    signature, signatureSrc: signature ? `data:${signature.contentType};base64,${Buffer.from(signature.bytes).toString("base64")}` : undefined,
+  };
 }
 
-function proposalBlocks(d: Awaited<ReturnType<typeof proposalDocData>>): Block[] {
+/** The client's digital signature image, if they signed that way. Missing storage is not fatal. */
+async function loadSignature(p: ProposalDoc): Promise<{ bytes: Uint8Array; contentType: string } | undefined> {
+  const id = p.acceptance?.signatureFileId;
+  if (!id) return undefined;
+  const f = await getFileDoc(id);
+  if (!f) return undefined;
+  try {
+    return { bytes: await readFile(f), contentType: f.contentType };
+  } catch (e) {
+    console.error("[proposal] signature image could not be loaded", String(id), e);
+    return undefined;
+  }
+}
+
+type DocData = Awaited<ReturnType<typeof proposalDocData>>;
+
+function signBlocks(d: DocData): Block[] {
+  const { company, settings: s, proposal: p } = d;
+  const a = p.acceptance;
+  const out: Block[] = [{ type: "columns", cols: [
+    { label: `For the client: ${company.name}`, lines: a ? [acceptanceMethodLabel(a.method), `Name: ${a.name}`, `Designation: ${a.designation}`, `Date: ${formatDateTime(a.at)}`] : ["Signature: ______________________", "", "Name: ______________________", "", "Date: ______________________"] },
+    { label: `For ${s.legalName}`, lines: ["Signature: ______________________", "", `${s.signatoryName}, ${s.signatoryTitle}`, "", "Date: ______________________"] },
+  ] }];
+  if (a && d.signature) out.push({ type: "image", bytes: d.signature.bytes, contentType: d.signature.contentType, maxW: 200, maxH: 70, caption: `Signature of ${a.name}` });
+  return out;
+}
+
+function proposalBlocks(d: DocData): Block[] {
   const { content: c, totals: t, company, settings: s, proposal: p } = d;
   const m = (n: number) => formatMoney(n, c.currency);
   const blocks: Block[] = [
@@ -199,18 +232,20 @@ function proposalBlocks(d: Awaited<ReturnType<typeof proposalDocData>>): Block[]
           rows: c.paymentSchedule.map((ms, n) => ({ cells: [String(n + 1), ms.label, ms.type === "percent" ? formatRate(ms.value) : "", m(amounts[n])] })) });
       }
     }
-    if (sec.key === "acceptance") {
-      const a = p.acceptance;
-      blocks.push({ type: "columns", cols: [
-        { label: `For the client: ${company.name}`, lines: a ? [`Accepted ${a.method === "online" ? "online" : "(signed copy on file)"}`, `Name: ${a.name}`, `Designation: ${a.designation}`, `Date: ${formatDateTime(a.at)}`] : ["Signature: ______________________", "", "Name: ______________________", "", "Date: ______________________"] },
-        { label: `For ${s.legalName}`, lines: ["Signature: ______________________", "", `${s.signatoryName}, ${s.signatoryTitle}`, "", "Date: ______________________"] },
-      ] });
-    }
+    if (sec.key === "acceptance") blocks.push(...signBlocks(d));
   });
-  if (p.acceptance?.method === "online") {
+  if (p.acceptance && !c.sections.some((x) => x.key === "acceptance" && !x.hidden)) {
+    blocks.push({ type: "pagebreak" }, { type: "heading", text: "Acceptance" }, ...signBlocks(d));
+  }
+  if (p.acceptance && hasAcceptanceRecord(p.acceptance.method)) {
     const a = p.acceptance;
-    blocks.push({ type: "pagebreak" }, { type: "heading", text: "Digital acceptance record" },
-      { type: "kv", rows: [["Proposal", `${p.reference} (version ${a.version})`], ["Accepted by", a.name], ["Designation", a.designation], ["Company", company.name], ["Date and time", `${formatDateTime(a.at)} (Asia/Colombo)`], ...(a.ip ? [["IP address", a.ip] as [string, string]] : []), ["Confirmation", "Ticked \"I agree\""]] });
+    blocks.push({ type: "pagebreak" }, { type: "heading", text: "Acceptance record" },
+      { type: "kv", rows: [
+        ["Proposal", `${p.reference} (version ${a.version})`], ["Method", acceptanceMethodLabel(a.method)], ["Accepted by", a.name], ["Designation", a.designation],
+        ["Company", company.name], ["Date and time", `${formatDateTime(a.at)} (Asia/Colombo)`], ...(a.ip ? [["IP address", a.ip] as [string, string]] : []),
+        a.method === "signed_upload" ? ["Signed copy", "Kept on file in the client portal"] : ["Confirmation", "Ticked \"I agree\""],
+      ] });
+    if (d.signature) blocks.push({ type: "image", bytes: d.signature.bytes, contentType: d.signature.contentType, maxW: 220, maxH: 80, caption: "Signature" });
   }
   return blocks;
 }
@@ -223,7 +258,11 @@ export async function ensureProposalPdf(p: ProposalDoc) {
   const c = await cols();
   const company = await c.companies.findOne({ _id: p.companyId });
   const filename = proposalFileName(p, company?.name ?? "Client");
-  if (p.source === "uploaded") return { fileId: p.fileId!, filename };
+  if (p.source === "uploaded") {
+    // Signed digitally: the copy with the signed acceptance page is the current document.
+    if (p.acceptance?.method === "signature" && p.signedFileId) return { fileId: p.signedFileId, filename: filename.replace(/\.pdf$/, "_signed.pdf") };
+    return { fileId: p.fileId!, filename };
+  }
   const data = await proposalDocData(p);
   const html = renderProposalHtml(data, "print");
   const hash = sha256(html);
@@ -235,7 +274,7 @@ export async function ensureProposalPdf(p: ProposalDoc) {
 }
 
 export async function proposalPdfBytes(p: ProposalDoc) {
-  const { fileId, filename } = await ensureProposalPdf(p);
+  const { fileId, filename } = await ensureProposalPdf(await ensureSignedUploadCopy(p).catch(() => p));
   const f = await getFileDoc(fileId);
   if (!f) throw new NotFoundError();
   return { bytes: await readFile(f), filename };
@@ -295,20 +334,106 @@ async function notifyAdmins(p: ProposalDoc, response: string, details: string) {
   }).catch(() => {});
 }
 
-export async function acceptOnline(actor: Actor, companyIds: ObjectId[], id: ObjectId, input: { name: string; designation: string; agree: boolean }) {
+export interface SignerInput {
+  name: string;
+  designation: string;
+}
+
+/** Checks shared by both ways a client can sign. */
+function assertCanAccept(p: ProposalDoc, input: SignerInput) {
+  if (!["sent", "viewed"].includes(p.status)) throw new AppError("This proposal can no longer be accepted.");
+  if (p.content.validUntil < today()) throw new AppError("This proposal has expired. Please contact us for an updated one.");
+  if (input.name.trim().length < 2) throw new AppError("Please type your full name.", "name");
+  if (!input.designation.trim()) throw new AppError("Please type your designation.", "designation");
+}
+
+/** Marks a sent/viewed proposal accepted. Fails if someone else responded first. */
+async function recordAcceptance(actor: Actor, p: ProposalDoc, acceptance: NonNullable<ProposalDoc["acceptance"]>, extra: Partial<ProposalDoc> = {}) {
+  const c = await cols();
+  const res = await c.proposals.updateOne(
+    { _id: p._id, status: { $in: ["sent", "viewed"] } },
+    { $set: { status: "accepted", acceptance, ...extra, updatedAt: new Date() }, $unset: { pdf: "" } },
+  );
+  if (res.modifiedCount !== 1) throw new AppError("This proposal can no longer be accepted.");
+  await audit(actor, `proposal.accept_${acceptance.method}`, "proposal", p._id, { status: p.status }, acceptance);
+  await notifyAdmins(p, "accepted", `${acceptanceMethodLabel(acceptance.method)}. Signed by ${acceptance.name} (${acceptance.designation}) on ${formatDateTime(acceptance.at)}.`);
+}
+
+/**
+ * Option 1: the client downloaded the PDF, signed it, and uploads the signed copy
+ * (PDF, or a scan/photo as JPG/PNG).
+ */
+export async function acceptWithSignedCopy(actor: Actor, companyIds: ObjectId[], id: ObjectId, input: SignerInput, signed: { bytes: Uint8Array; name: string }) {
   const c = await cols();
   const p = await c.proposals.findOne({ _id: id });
   assertProposalAccess(p, companyIds);
-  if (!["sent", "viewed"].includes(p.status)) throw new AppError("This proposal can no longer be accepted.");
-  if (p.content.validUntil < today()) throw new AppError("This proposal has expired. Please contact us for an updated one.");
-  if (!input.agree) throw new AppError("Please tick \"I agree\" to accept.", "agree");
-  if (input.name.trim().length < 2) throw new AppError("Please type your full name.", "name");
-  if (!input.designation.trim()) throw new AppError("Please type your designation.", "designation");
-  const acceptance = { name: input.name.trim(), designation: input.designation.trim(), at: new Date(), ip: actor.ip, version: p.version, method: "online" as const, userId: actor.userId };
-  const res = await c.proposals.updateOne({ _id: id, status: { $in: ["sent", "viewed"] } }, { $set: { status: "accepted", acceptance, updatedAt: new Date() }, $unset: { pdf: "" } });
-  if (res.modifiedCount !== 1) throw new AppError("This proposal can no longer be accepted.");
-  await audit(actor, "proposal.accept", "proposal", id, { status: p.status }, acceptance);
-  await notifyAdmins(p, "accepted", `Accepted by ${acceptance.name} (${acceptance.designation}) on ${formatDateTime(acceptance.at)}.`);
+  assertCanAccept(p, input);
+  const file = await storeFile({ bytes: signed.bytes, originalName: signed.name, kind: "proposal_signed", companyId: p.companyId, relatedId: p._id, uploadedBy: actor.userId });
+  const acceptance = { name: input.name.trim(), designation: input.designation.trim(), at: new Date(), ip: actor.ip, version: p.version, method: "signed_upload" as const, userId: actor.userId };
+  await recordAcceptance(actor, p, acceptance, { signedFileId: file._id });
+}
+
+export const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Option 2: digital signature. The client uploads an image of their signature (PNG/JPG). It is
+ * placed in the client's box of the Acceptance section of the proposal. For an uploaded (PDF)
+ * proposal, a signed acceptance page is appended to the PDF and kept as the signed copy.
+ */
+export async function acceptWithSignature(actor: Actor, companyIds: ObjectId[], id: ObjectId, input: SignerInput & { agree: boolean }, image: { bytes: Uint8Array; name: string }) {
+  const c = await cols();
+  const p = await c.proposals.findOne({ _id: id });
+  assertProposalAccess(p, companyIds);
+  assertCanAccept(p, input);
+  if (!input.agree) throw new AppError("Please tick \"I agree\" to sign.", "agree");
+  if (image.bytes.byteLength > MAX_SIGNATURE_BYTES) throw new AppError("The signature image must be smaller than 2 MB.", "signature");
+  const sig = await storeFile({ bytes: image.bytes, originalName: image.name, kind: "signature", companyId: p.companyId, relatedId: p._id, uploadedBy: actor.userId });
+  if (!sig.contentType.startsWith("image/")) {
+    await c.files.deleteOne({ _id: sig._id });
+    throw new AppError("Please upload your signature as a PNG or JPG image.", "signature");
+  }
+  const acceptance = {
+    name: input.name.trim(), designation: input.designation.trim(), at: new Date(), ip: actor.ip, version: p.version,
+    method: "signature" as const, userId: actor.userId, signatureFileId: sig._id,
+  };
+  await recordAcceptance(actor, p, acceptance);
+  if (p.source === "uploaded") await createSignedUploadCopy({ ...p, status: "accepted", acceptance }, image.bytes, sig.contentType).catch((e) => {
+    // Acceptance is recorded either way; the copy is created again on the next PDF download.
+    console.error("[proposal] signed copy could not be created", String(p._id), e);
+  });
+}
+
+/** Uploaded proposals: original PDF + a signed acceptance page, stored as the signed copy. */
+async function createSignedUploadCopy(p: ProposalDoc, signature: Uint8Array, contentType: string) {
+  const c = await cols();
+  const a = p.acceptance!;
+  const original = await getFileDoc(p.fileId!);
+  if (!original) throw new NotFoundError();
+  const company = await c.companies.findOne({ _id: p.companyId });
+  const bytes = await appendSignaturePage(await readFile(original), {
+    title: "Acceptance",
+    intro: `${company?.name ?? "The client"} accepts proposal ${p.reference} and its terms. Signed through the 10X Creative client portal.`,
+    rows: [
+      ["Proposal", `${p.reference} - ${p.content.title}`], ["Company", company?.name ?? ""], ["Signed by", a.name], ["Designation", a.designation],
+      ["Date and time", `${formatDateTime(a.at)} (Asia/Colombo)`], ...(a.ip ? [["IP address", a.ip] as [string, string]] : []), ["Confirmation", "Ticked \"I agree\""],
+    ],
+    signature: { bytes: signature, contentType },
+    signerName: a.name,
+    signerDesignation: a.designation,
+  });
+  const name = proposalFileName(p, company?.name ?? "Client").replace(/\.pdf$/, "_signed.pdf");
+  const file = await storeFile({ bytes, originalName: name, kind: "proposal_signed", companyId: p.companyId, relatedId: p._id });
+  await c.proposals.updateOne({ _id: p._id }, { $set: { signedFileId: file._id } });
+  return file;
+}
+
+/** Creates the signed copy of a digitally signed uploaded proposal if it is missing. */
+export async function ensureSignedUploadCopy(p: ProposalDoc) {
+  if (p.source !== "uploaded" || p.acceptance?.method !== "signature" || p.signedFileId) return p;
+  const sig = await loadSignature(p);
+  if (!sig) return p;
+  const file = await createSignedUploadCopy(p, sig.bytes, sig.contentType);
+  return { ...p, signedFileId: file._id };
 }
 
 export async function declineOnline(actor: Actor, companyIds: ObjectId[], id: ObjectId, reason: string) {

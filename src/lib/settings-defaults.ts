@@ -72,7 +72,7 @@ export const DEFAULT_EMAIL_TEMPLATES: Record<string, EmailTemplate> = {
   },
   proposal_sent: {
     subject: "Proposal {{proposal_reference}}: {{proposal_title}}",
-    body: "Hello {{client_name}},\n\nThank you for the opportunity. Our proposal {{proposal_reference}} for {{company_name}} is ready for you to review.\n\nTotal: {{proposal_total}}\nValid until: {{valid_until}}\n\nYou can read it, download it and accept or decline it online in the portal.",
+    body: "Hello {{client_name}},\n\nThank you for the opportunity. Our proposal {{proposal_reference}} for {{company_name}} is ready for you to review.\n\nTotal: {{proposal_total}}\nValid until: {{valid_until}}\n\nYou can read it and download it in the portal. To accept, sign it there with your digital signature, or download the PDF, sign it and upload the signed copy.",
     buttonLabel: "View proposal",
   },
   proposal_response_admin: {

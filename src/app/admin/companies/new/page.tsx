@@ -1,20 +1,27 @@
 import { PageHeader } from "@/components/ui";
 import { NewClientForm } from "@/components/client/new-client-form";
 import { checkDuplicatesAction, createClientAction } from "@/app/actions/admin";
-import { listCompanies } from "@/lib/services/companies";
+import { listClientsWithCompanies } from "@/lib/services/companies";
 import { getSettings } from "@/lib/services/settings";
 
 export const metadata = { title: "New client" };
 
-export default async function NewClientPage() {
-  const [companies, settings] = await Promise.all([listCompanies({ status: "active" }), getSettings()]);
+/** `?client=<userId>` opens the form in "Existing client" mode with that client picked. */
+export default async function NewClientPage({ searchParams }: { searchParams: Promise<{ client?: string }> }) {
+  const sp = await searchParams;
+  const [clients, settings] = await Promise.all([listClientsWithCompanies(), getSettings()]);
   return (
     <>
-      <PageHeader title="New client" description="Add the contact person and their company in one step. Nothing is saved unless everything is valid." back={{ href: "/admin/companies", label: "Clients" }} />
+      <PageHeader
+        title="New client"
+        description="Add a new contact person and their company, or add another company for an existing client. Nothing is saved unless everything is valid."
+        back={{ href: "/admin/companies", label: "Clients" }}
+      />
       <NewClientForm
         action={createClientAction}
         checkDuplicates={checkDuplicatesAction}
-        companies={companies.map((c) => ({ id: c._id.toHexString(), name: c.name }))}
+        clients={clients}
+        initialClientId={clients.some((c) => c.id === sp.client) ? sp.client : undefined}
         defaults={{ currency: settings.defaultCurrency, paymentTermsDays: settings.defaultPaymentTermsDays }}
       />
     </>

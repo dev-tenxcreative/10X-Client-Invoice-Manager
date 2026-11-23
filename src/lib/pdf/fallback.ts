@@ -1,4 +1,5 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
+import { LOGO_PNG_BASE64 } from "../documents/logo-data";
 
 /*
  * pdf-lib fallback used only when the Browser Run binding is unavailable (for example in
@@ -15,6 +16,7 @@ export type Block =
   | { type: "totals"; rows: { label: string; value: string; strong?: boolean }[] }
   | { type: "kv"; rows: [string, string][] }
   | { type: "stamp"; text: string; sub?: string }
+  | { type: "image"; bytes: Uint8Array; contentType: string; maxW: number; maxH: number; caption?: string; x?: number }
   | { type: "pagebreak" }
   | { type: "spacer"; h: number };
 
@@ -74,6 +76,7 @@ export async function renderBlocksPdf(blocks: Block[], opts: { footer: string; h
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const contentW = A4.w - M.left - M.right;
+  let logo: PDFImage | null | undefined;
 
   let page: PDFPage = pdf.addPage([A4.w, A4.h]);
   let y = A4.h - M.top;
@@ -98,9 +101,15 @@ export async function renderBlocksPdf(blocks: Block[], opts: { footer: string; h
     switch (b.type) {
       case "header": {
         ensure(90);
-        // Logo wordmark
-        text("10X", M.left, 30, bold, RED);
-        page.drawText("Creative", { x: M.left + bold.widthOfTextAtSize("10X", 30) + 6, y: y + 2, size: 14, font: bold, color: INK });
+        // Default 10X Creative logo (falls back to a text wordmark if the PNG cannot be embedded).
+        logo ??= await pdf.embedPng(Buffer.from(LOGO_PNG_BASE64, "base64")).catch(() => null);
+        if (logo) {
+          const h = 20;
+          page.drawImage(logo, { x: M.left, y: y - 9, width: (logo.width / logo.height) * h, height: h });
+        } else {
+          text("10X", M.left, 30, bold, RED);
+          page.drawText("Creative", { x: M.left + bold.widthOfTextAtSize("10X", 30) + 6, y: y + 2, size: 14, font: bold, color: INK });
+        }
         const titleW = bold.widthOfTextAtSize(clean(b.title), 20);
         page.drawText(clean(b.title), { x: A4.w - M.right - titleW, y, size: 20, font: bold, color: INK });
         let my = y - 18;
@@ -243,6 +252,27 @@ export async function renderBlocksPdf(blocks: Block[], opts: { footer: string; h
         const p = pdf.getPage(0);
         p.drawText(clean(b.text), { x: A4.w - M.right - 150, y: A4.h - 140, size: 30, font: bold, color: rgb(0.02, 0.59, 0.41), opacity: 0.8 });
         if (b.sub) p.drawText(clean(b.sub), { x: A4.w - M.right - 146, y: A4.h - 154, size: 9, font: bold, color: rgb(0.02, 0.59, 0.41), opacity: 0.8 });
+        break;
+      }
+      case "image": {
+        try {
+          const img = b.contentType === "image/png" ? await pdf.embedPng(b.bytes) : await pdf.embedJpg(b.bytes);
+          const scale = Math.min(b.maxW / img.width, b.maxH / img.height, 1);
+          const w = img.width * scale;
+          const h = img.height * scale;
+          ensure(h + (b.caption ? 16 : 6));
+          const x = M.left + (b.x ?? 0);
+          page.drawImage(img, { x, y: y - h, width: w, height: h });
+          y -= h + 2;
+          page.drawLine({ start: { x, y }, end: { x: x + Math.max(w, 160), y }, thickness: 0.8, color: INK });
+          y -= 10;
+          if (b.caption) {
+            text(b.caption, x, 8, regular, MUTED);
+            y -= 12;
+          }
+        } catch (e) {
+          console.error("[pdf] could not embed image", e);
+        }
         break;
       }
       case "pagebreak":

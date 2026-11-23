@@ -22,7 +22,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         const inv = await c.invoices.findOne({ _id: file.relatedId }, { projection: { status: 1, companyId: 1 } });
         if (!inv || inv.status === "draft" || !canSeeCompany(scope, inv.companyId)) return notFoundResponse();
       }
-      if ((file.kind === "proposal_upload" || file.kind === "proposal_pdf" || file.kind === "proposal_signed") && file.relatedId) {
+      if ((file.kind === "proposal_upload" || file.kind === "proposal_pdf" || file.kind === "proposal_signed" || file.kind === "signature") && file.relatedId) {
         const p = await c.proposals.findOne({ _id: file.relatedId }, { projection: { status: 1, companyId: 1 } });
         if (!p || p.status === "draft" || !canSeeCompany(scope, p.companyId)) return notFoundResponse();
       }

@@ -1,4 +1,6 @@
 import { escapeHtml } from "../text";
+import { appUrl } from "../env";
+import { LOGO_PUBLIC_PATH } from "../documents/logo-data";
 import type { EmailTemplate } from "../types";
 
 export type EmailVars = Record<string, string | number | undefined | null>;
@@ -55,7 +57,7 @@ export function renderEmail(
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f4f5;padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e4e4e7">
 <tr><td style="height:4px;background:#d71920;font-size:0;line-height:0">&nbsp;</td></tr>
-<tr><td style="padding:24px 28px 8px"><span style="font-size:24px;font-weight:800;color:#d71920;letter-spacing:-0.5px">10X</span><span style="font-size:18px;font-weight:700;color:#1f2128;margin-left:6px">Creative</span></td></tr>
+<tr><td style="padding:24px 28px 8px"><img src="${escapeHtml(appUrl(LOGO_PUBLIC_PATH))}" width="163" height="32" alt="10X Creative" style="display:block;border:0;outline:none;text-decoration:none;height:32px;width:163px;font-size:22px;font-weight:800;color:#1f2128"></td></tr>
 <tr><td style="padding:16px 28px 8px;font-size:15px">${htmlParas}${button}</td></tr>
 <tr><td style="padding:16px 28px 24px;border-top:1px solid #e4e4e7;font-size:12px;color:#6b7280;line-height:1.6">
 ${escapeHtml(brand.legalName)}<br>${escapeHtml(brand.address)}<br>${escapeHtml([brand.phone, brand.email, brand.website].filter(Boolean).join(" · "))}
