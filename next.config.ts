@@ -1,5 +1,4 @@
 import type { NextConfig } from "next";
-import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
 const isDev = process.env.NODE_ENV !== "production";
 
@@ -36,6 +35,3 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
-
-// Gives `next dev` local copies of the Cloudflare bindings (R2 etc.) through Wrangler.
-initOpenNextCloudflareForDev();

@@ -1,11 +1,10 @@
 import { ObjectId } from "mongodb";
-import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { cols } from "./db";
 import { randomToken } from "./auth/crypto";
 import type { FileDoc } from "./types";
 
 /*
- * One private R2 bucket (binding FILES). Objects get random keys; the original file name is
+ * One private object store. Objects get random keys; the original file name is
  * kept as metadata. There are no public URLs: downloads go through /api/files/[id], which
  * checks permission first.
  */
@@ -19,11 +18,9 @@ interface R2Like {
   delete(key: string): Promise<void>;
 }
 
+// No file storage backend is configured yet (R2 was only reachable as a Cloudflare binding).
 async function bucket(): Promise<R2Like> {
-  const { env } = await getCloudflareContext({ async: true });
-  const b = (env as unknown as { FILES?: R2Like }).FILES;
-  if (!b) throw new Error("R2 binding FILES is not configured");
-  return b;
+  throw new Error("File storage is not configured");
 }
 
 /** Detects the real type from the file signature (magic bytes). */

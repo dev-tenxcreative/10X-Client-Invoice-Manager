@@ -36,13 +36,9 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    "cloudflare-env.d.ts",
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules",
-    ".open-next",
-    ".wrangler",
-    "custom-worker.ts"
+    "node_modules"
   ]
 }

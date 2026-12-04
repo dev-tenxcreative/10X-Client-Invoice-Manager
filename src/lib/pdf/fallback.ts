@@ -2,8 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFP
 import { LOGO_PNG_BASE64 } from "../documents/logo-data";
 
 /*
- * pdf-lib fallback used only when the Browser Run binding is unavailable (for example in
- * `next dev`). It draws a simplified version of the same document from structured blocks:
+ * pdf-lib renderer. It draws the document from structured blocks:
  * A4, 16 mm margins, selectable text, "Page x of y" on every page.
  */
 

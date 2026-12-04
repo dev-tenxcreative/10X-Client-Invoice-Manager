@@ -11,7 +11,7 @@ function authorised(req: Request): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Called by the Cron Trigger (custom-worker.ts) once a day, or manually with the secret. */
+/** Runs the daily job. Call it with "Authorization: Bearer CRON_SECRET". */
 export async function POST(req: Request) {
   if (!authorised(req)) return new Response("Unauthorized", { status: 401 });
   const result = await withRequestDb(() => runDailyJob());

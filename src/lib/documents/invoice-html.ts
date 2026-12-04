@@ -39,7 +39,7 @@ function lines(values: (string | undefined | null)[]): string {
   return values.filter((v) => v && v.trim()).map((v) => `<div>${e(v!)}</div>`).join("");
 }
 
-/** The invoice document. Used for the on-screen preview and, through Browser Run, for the PDF. */
+/** The invoice document, used for the on-screen preview. */
 export function renderInvoiceHtml({ invoice: inv, company, contact, settings: s, today }: InvoiceDocData): string {
   const badge = invoiceBadge(inv, today);
   const money = (n: number) => formatMoney(n, inv.currency);
